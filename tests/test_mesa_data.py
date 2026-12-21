@@ -86,3 +86,65 @@ def test_unknown_file_type_raises(tmp_path):
     bogus.write_text("nothing useful\n")
     with pytest.raises(mr.UnknownFileTypeError):
         mr.MesaData(str(bogus))
+
+
+def _write_history(path, initial_mass):
+    def row(*cols):
+        return "".join(f" {c:>27}" for c in cols)
+
+    lines = [
+        row(1, 2, 3),
+        row("version_number", "initial_mass", "initial_z"),
+        row('"r24.03.1"', initial_mass, "2.0000000000000000E-02"),
+        "",
+        row(1, 2, 3),
+        row("model_number", "star_age", "log_L"),
+        row(1, "1.0000000000000000E-05", "0.1234"),
+        row(2, "2.2000000000000000E-05", "0.1240"),
+    ]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _write_model(path, dq_value):
+    path.write_text(
+        "     4 -- test model for mesa/star.\n"
+        " \n"
+        "     M/Msun      1.0000000000000000D+00\n"
+        "     net_name   'basic.net'\n"
+        " \n"
+        "        lnd                        dq\n"
+        f"    1    -1.7225244447562943D+01     {dq_value}\n"
+        "    2    -1.7166977301045829E+01     2.2159624778686593E-09\n"
+        " \n"
+    )
+
+
+def test_header_expressions_are_not_executed(tmp_path):
+    # Header values must be parsed as literals, never evaluated as code (#27).
+    marker = tmp_path / "pwned"
+    history = tmp_path / "history.data"
+    _write_history(history, f"__import__('pathlib').Path({str(marker)!r}).touch()")
+    with pytest.raises(ValueError):
+        mr.MesaData(str(history))
+    assert not marker.exists()
+
+
+def test_model_expressions_are_not_executed(tmp_path):
+    marker = tmp_path / "pwned"
+    model = tmp_path / "bad.mod"
+    _write_model(model, f"__import__('pathlib').Path({str(marker)!r}).touch()")
+    with pytest.raises(ValueError):
+        mr.MesaData(str(model))
+    assert not marker.exists()
+
+
+def test_model_reads_fortran_numbers(tmp_path):
+    # Fortran drops the exponent letter when a three-digit exponent does not
+    # fit the field, e.g. 9.9999999999999982-100 for ~1e-99.
+    model = tmp_path / "ok.mod"
+    _write_model(model, "9.9999999999999982-100")
+    m = mr.MesaData(str(model))
+    assert m.header("M/Msun") == 1.0
+    assert m.header("net_name") == "basic.net"
+    np.testing.assert_allclose(m.lnd, [-17.225244447562943, -17.166977301045829])
+    np.testing.assert_allclose(m.dq, [9.9999999999999982e-100, 2.2159624778686593e-09])

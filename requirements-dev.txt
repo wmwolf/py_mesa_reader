@@ -1,2 +1,2 @@
-ruff
+ruff<0.16  # ruff 0.16 enabled new default rules this code does not yet pass
 pytest

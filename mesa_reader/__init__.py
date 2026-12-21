@@ -1,3 +1,4 @@
+import ast
 import os
 import re
 from os.path import join
@@ -206,7 +207,7 @@ class MesaData:
             for _ in range(MesaData.header_names_line - 1):
                 file.readline()
             self.header_names = file.readline().split()
-            header_data = [eval(datum) for datum in file.readline().split()]
+            header_data = [ast.literal_eval(datum) for datum in file.readline().split()]
 
             # Advance to the bulk-name row, which read_csv consumes as its
             # column header. The number of intervening lines is derived from
@@ -249,10 +250,14 @@ class MesaData:
 
             Converts numbers with exponential notation of D+, D-, d+, or d-
             to E+ or E- so that a python interpreter properly understands them.
-            Leaves all other strings the untouched.
+            Also restores the exponent letter that Fortran drops when a
+            three-digit exponent doesn't fit the field (e.g.
+            ``9.9999999999999982-100`` becomes ``9.9999999999999982E-100``).
+            Leaves all other strings untouched.
             """
             num_string = re.sub(r"(d|D)\+", "E+", num_string)
-            return re.sub(r"(d|D)-", "E-", num_string)
+            num_string = re.sub(r"(d|D)-", "E-", num_string)
+            return re.sub(r"^([+-]?\d*\.\d*)([+-]\d+)$", r"\1E\2", num_string)
 
         with open(self.file_name, "r") as f:
             lines = f.readlines()
@@ -274,7 +279,7 @@ class MesaData:
         self.header_data = {}
         while not found_blank_line:
             name, val = [datum.strip() for datum in lines[i].split()[:2]]
-            self.header_data[name] = eval(pythonize_number(val))
+            self.header_data[name] = ast.literal_eval(pythonize_number(val))
             self.header_names.append(name)
             i += 1
             found_blank_line = blank_line_matcher.match(lines[i]) is not None
@@ -290,7 +295,10 @@ class MesaData:
         found_blank_line = False
         while not found_blank_line:
             temp_data.append(
-                [eval(pythonize_number(datum)) for datum in lines[i].split()]
+                [
+                    ast.literal_eval(pythonize_number(datum))
+                    for datum in lines[i].split()
+                ]
             )
             i += 1
             found_blank_line = blank_line_matcher.match(lines[i]) is not None
